@@ -1,0 +1,69 @@
+{
+  "task": "Fix visualization not updating when columns are selected",
+  "problem_description": "When user selects different columns in the 'Sepal Scatter' visualization dropdowns (X-Axis and Y-Axis), the visualization image does not update. The title, x-label, and y-label remain stuck showing the old column names even though the console logs show the correct parameters are being sent to the Python script.",
+  "current_behavior": "Selecting 'age' for X-Axis and 'years_experience' for Y-Axis still shows 'age vs income' in the visualization",
+  "expected_behavior": "When columns are selected, the visualization should immediately update to show the new plot with correct title (e.g., 'age vs years_experience') and axis labels matching the selected columns",
+  "root_cause": "Browser is aggressively caching the base64 data URL images. Even with cache-busting attempts using timestamps and fragments, the browser continues to display the cached image instead of the new one.",
+  "files_to_modify": [
+    {
+      "file": "src/viewmodels/useLanguagePanelViewModel.js",
+      "changes": [
+        {
+          "location": "State Management section (around line 12-22)",
+          "action": "Add a new state variable 'plotVersion' to track image updates",
+          "code": "const [plotVersion, setPlotVersion] = useState(0);"
+        },
+        {
+          "location": "updateVisualizationSettings function - where plotUrl is set after receiving result",
+          "action": "Replace the data URL approach with blob URL conversion",
+          "details": [
+            "After receiving result.plotImage, convert base64 to Blob",
+            "Create object URL using URL.createObjectURL(blob)",
+            "Revoke previous blob URL if it exists to prevent memory leaks",
+            "Increment plotVersion counter with each new image",
+            "Set the blob URL as the new plotUrl"
+          ],
+          "replacement_code": "if (result.plotImage) {\n  // Revoke previous URL to free memory\n  if (plotUrl && plotUrl.startsWith('blob:')) {\n    URL.revokeObjectURL(plotUrl);\n  }\n  \n  // Convert base64 to blob and create object URL\n  const binaryString = atob(result.plotImage);\n  const bytes = new Uint8Array(binaryString.length);\n  for (let i = 0; i < binaryString.length; i++) {\n    bytes[i] = binaryString.charCodeAt(i);\n  }\n  const blob = new Blob([bytes], { type: 'image/png' });\n  const blobUrl = URL.createObjectURL(blob);\n  \n  setPlotUrl(blobUrl);\n  setPlotVersion(prev => prev + 1);\n} else {\n  setPlotUrl(null);\n}"
+        },
+        {
+          "location": "Return statement at the end of useLanguagePanelViewModel",
+          "action": "Export plotVersion in the returned object",
+          "code": "Add 'plotVersion' to the return object alongside plotUrl"
+        }
+      ]
+    },
+    {
+      "file": "src/view/LanguagePane.jsx",
+      "changes": [
+        {
+          "location": "Destructuring viewModel (around line 17-30)",
+          "action": "Add plotVersion to the destructured values",
+          "code": "const { ..., plotUrl, plotVersion, ... } = viewModel;"
+        },
+        {
+          "location": "Plot Visualization section (around line 157-170)",
+          "action": "Change the key prop from plotUrl to plotVersion",
+          "old_code": "<div key={plotUrl} className=\"bg-gray-800 rounded-lg p-4 border border-gray-700\">",
+          "new_code": "<div key={plotVersion} className=\"bg-gray-800 rounded-lg p-4 border border-gray-700\">"
+        }
+      ]
+    }
+  ],
+  "technical_explanation": {
+    "why_blob_urls": "Blob URLs (blob:http://...) are unique object references that bypass browser caching entirely. Each call to URL.createObjectURL() generates a completely new URL, forcing the browser to treat it as a new resource.",
+    "why_plotVersion": "Using an incrementing counter as the React key ensures the entire visualization container is unmounted and remounted with each update, preventing any React-level caching or optimization from interfering.",
+    "why_revoke": "URL.revokeObjectURL() is called to release memory associated with old blob URLs, preventing memory leaks as users change visualizations multiple times."
+  },
+  "testing_steps": [
+    "1. Upload a CSV file with multiple columns (e.g., age, income, score, years_experience, category)",
+    "2. Select 'Sepal Scatter (Length vs Width)' as the visualization type",
+    "3. Select 'age' for X-Axis and 'income' for Y-Axis",
+    "4. Verify the plot shows 'age vs income' as the title with correct axis labels",
+    "5. Change Y-Axis to 'score'",
+    "6. Verify the plot IMMEDIATELY updates to show 'age vs score' with correct axis labels",
+    "7. Change X-Axis to 'years_experience'",
+    "8. Verify the plot updates to show 'years_experience vs score'",
+    "9. Try different column combinations and verify each updates correctly"
+  ],
+  "additional_notes": "The Python script (analysis_script.py) is already correctly generating plots with the right titles and labels. The issue is purely on the frontend - the browser displaying cached images instead of new ones. This solution eliminates all caching by using unique blob URLs and forced component remounting."
+}
